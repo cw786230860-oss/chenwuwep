@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>物业工程查验管理工具</title>
+<style>
+  body { font-family: Arial, sans-serif; margin:0; padding:0; background:#f5f5f5; }
+  header { background:#007bff; color:#fff; padding:1rem; text-align:center; }
+  main { padding:1rem; max-width:1200px; margin:0 auto; }
+  h2 { margin-top:1rem; color:#007bff; }
+  .tab { display:flex; flex-wrap:wrap; margin-bottom:1rem; }
+  .tab button { flex:1; padding:0.5rem; margin:0.2rem; border:none; cursor:pointer; border-radius:5px; background:#ddd; }
+  .tab button.active { background:#007bff; color:#fff; }
+  section { display:none; }
+  section.active { display:block; }
+
+  form { background:#fff; padding:1rem; border-radius:5px; margin-bottom:1rem; }
+  input, select, textarea, button { width:100%; margin-bottom:0.5rem; padding:0.5rem; border-radius:5px; border:1px solid #ccc; }
+  table { width:100%; border-collapse:collapse; margin-bottom:1rem; }
+  th, td { padding:0.5rem; border:1px solid #ccc; text-align:left; word-break:break-word; }
+  th { background:#007bff; color:#fff; }
+  .flex { display:flex; gap:0.5rem; flex-wrap:wrap; }
+  .flex > * { flex:1; }
+  @media(max-width:768px){ .flex{ flex-direction:column; } }
+
+  .img-preview { display:flex; gap:0.5rem; flex-wrap:wrap; margin-bottom:0.5rem; }
+  .img-preview img { width:80px; height:80px; object-fit:cover; border-radius:5px; }
+
+  .btn-small { padding:0.2rem 0.5rem; font-size:0.9rem; margin-right:0.2rem; }
+</style>
+
+<!-- jsPDF 和 html2canvas -->
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+
+</head>
+<body>
+
+<header>
+  <h1>物业工程查验管理工具</h1>
+</header>
+
+<main>
+
+<div class="tab">
+  <button class="tablink active" data-target="projects">项目管理</button>
+  <button class="tablink" data-target="inspection">现场查验</button>
+  <button class="tablink" data-target="rectify">整改清单</button>
+  <button class="tablink" data-target="backup">备份/恢复</button>
+</div>
+
+<!-- 项目管理 -->
+<section id="projects" class="active">
+  <h2>项目管理</h2>
+  <form id="projectForm">
+    <input type="text" id="projectName" placeholder="项目名称" required>
+    <input type="text" id="buildingUnit" placeholder="楼栋/单元" required>
+    <button type="submit">新增项目</button>
+  </form>
+  <table id="projectTable">
+    <thead><tr><th>项目名称</th><th>楼栋/单元</th><th>操作</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+
+<!-- 现场查验 -->
+<section id="inspection">
+  <h2>现场查验</h2>
+  <form id="inspectionForm">
+    <select id="projectSelect" required></select>
+    <select id="template">
+      <option value="防水">防水</option>
+      <option value="电气">电气</option>
+      <option value="消防">消防</option>
+      <option value="给排水">给排水</option>
+      <option value="精装">精装</option>
+    </select>
+    <input type="text" id="location" placeholder="位置" required>
+    <textarea id="description" placeholder="问题描述" required></textarea>
+    <input type="text" id="standard" placeholder="标准依据" required>
+    <input type="text" id="responsible" placeholder="责任方" required>
+    <input type="date" id="dueDate" placeholder="完成时间" required>
+    <input type="file" id="images" accept="image/*" multiple capture="camera">
+    <div class="img-preview" id="imgPreview"></div>
+    <button type="submit">添加问题</button>
+  </form>
+</section>
+
+<!-- 整改清单 -->
+<section id="rectify">
+  <h2>整改清单</h2>
+  <select id="filterStatus">
+    <option value="all">全部</option>
+    <option value="待整改">待整改</option>
+    <option value="待复验">待复验</option>
+    <option value="已完成">已完成</option>
+  </select>
+  <table id="rectifyTable">
+    <thead><tr>
+      <th>项目</th><th>模板</th><th>位置</th><th>描述</th><th>责任方</th><th>完成时间</th><th>状态</th><th>图片</th><th>操作</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+  <button id="exportCSV">导出 CSV</button>
+  <button id="exportPDF">导出 PDF</button>
+</section>
+
+<!-- 备份/恢复 -->
+<section id="backup">
+  <h2>数据备份/恢复</h2>
+  <button id="backupData">备份数据 (JSON)</button>
+  <input type="file" id="restoreFile" accept=".json">
+</section>
+
+</main>
+
+<script>
+  // ----------------- Tab 切换 -----------------
+  document.querySelectorAll('.tablink').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tablink').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('section').forEach(sec => sec.classList.remove('active'));
+      document.getElementById(btn.dataset.target).classList.add('active');
+    });
+  });
+
+  // ----------------- 本地存储 -----------------
+  let projects = JSON.parse(localStorage.getItem('projects')||'[]');
+  let issues = JSON.parse(localStorage.getItem('issues')||'[]');
+
+  function saveProjects(){ localStorage.setItem('projects', JSON.stringify(projects)); }
+  function saveIssues(){ localStorage.setItem('issues', JSON.stringify(issues)); }
+
+  // ----------------- 项目管理 -----------------
+  const projectForm = document.getElementById('projectForm');
+  const projectTableBody = document.querySelector('#projectTable tbody');
+  const projectSelect = document.getElementById('projectSelect');
+
+  function renderProjects(){
+    projectTableBody.innerHTML = '';
+    projectSelect.innerHTML = '<option value="">请选择项目</option>';
+    projects.forEach((p,i)=>{
+      projectTableBody.innerHTML += `<tr>
+        <td>${p.name}</td><td>${p.unit}</td>
+        <td><button class="btn-small" onclick="deleteProject(${i})">删除</button></td>
+      </tr>`;
+      projectSelect.innerHTML += `<option value="${p.name}">${p.name}</option>`;
+    });
+  }
+
+  function deleteProject(index){
+    if(confirm('确定删除该项目吗？')){ 
+      projects.splice(index,1); 
+      saveProjects(); 
+      renderProjects();
+    }
+  }
+
+  projectForm.addEventListener('submit', e=>{
+    e.preventDefault();
+    const name = document.getElementById('projectName').value.trim();
+    const unit = document.getElementById('buildingUnit').value.trim();
+    projects.push({name, unit});
+    saveProjects();
+    renderProjects();
+    projectForm.reset();
+  });
+
+  renderProjects();
+
+  // ----------------- 现场查验 -----------------
+  const inspectionForm = document.getElementById('inspectionForm');
+  const imgInput = document.getElementById('images');
+  const imgPreview = document.getElementById('imgPreview');
+
+  let tempImages = [];
+
+  imgInput.addEventListener('change', e=>{
+    imgPreview.innerHTML = '';
+    tempImages = [];
+    Array.from(e.target.files).forEach(file=>{
+      const reader = new FileReader();
+      reader.onload = ()=> {
+        tempImages.push(reader.result);
+        const img = document.createElement('img');
+        img.src = reader.result;
+        imgPreview.appendChild(img);
+      }
+      reader.readAsDataURL(file);
+    });
+  });
+
+  inspectionForm.addEventListener('submit', e=>{
+    e.preventDefault();
+    const issue = {
+      project: projectSelect.value,
+      template: document.getElementById('template').value,
+      location: document.getElementById('location').value,
+      description: document.getElementById('description').value,
+      standard: document.getElementById('standard').value,
+      responsible: document.getElementById('responsible').value,
+      dueDate: document.getElementById('dueDate').value,
+      status: '待整改',
+      images: [...tempImages]
+    };
+    issues.push(issue);
+    saveIssues();
+    renderIssues();
+    inspectionForm.reset();
+    imgPreview.innerHTML='';
+    tempImages=[];
+  });
+
+  // ----------------- 整改清单 -----------------
+  const rectifyTableBody = document.querySelector('#rectifyTable tbody');
+  const filterStatus = document.getElementById('filterStatus');
+
+  function renderIssues(){
+    const filter = filterStatus.value;
+    rectifyTableBody.innerHTML = '';
+    issues.forEach((i,index)=>{
+      if(filter==='all' || i.status===filter){
+        let imgs = i.images.map(src=>`<img src="${src}" width="60">`).join('');
+        rectifyTableBody.innerHTML += `<tr>
+          <td>${i.project}</td><td>${i.template}</td><td>${i.location}</td><td>${i.description}</td>
+          <td>${i.responsible}</td><td>${i.dueDate}</td><td>${i.status}</td>
+          <td>${imgs}</td>
+          <td>
+            <button class="btn-small" onclick="changeStatus(${index})">切换状态</button>
+            <button class="btn-small" onclick="deleteIssue(${index})">删除</button>
+          </td>
+        </tr>`;
+      }
+    });
+  }
+
+  function changeStatus(index){
+    const statuses = ['待整改','待复验','已完成'];
+    let current = issues[index].status;
+    let next = statuses[(statuses.indexOf(current)+1)%statuses.length];
+    issues[index].status = next;
+    saveIssues();
+    renderIssues();
+  }
+
+  function deleteIssue(index){
+    if(confirm('确定删除该问题吗？')){
+      issues.splice(index,1);
+      saveIssues();
+      renderIssues();
+    }
+  }
+
+  filterStatus.addEventListener('change', renderIssues);
+  renderIssues();
+
+  // ----------------- 导出 CSV -----------------
+  function downloadCSV(filename, rows){
+    const csvContent = rows.map(e => e.map(a=>`"${a}"`).join(",")).join("\n");
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = filename;
+    link.click();
+  }
+
+  document.getElementById('exportCSV').addEventListener('click', ()=>{
+    const rows = [['项目','模板','位置','描述','责任方','完成时间','状态']];
+    issues.forEach(i=>{
+      rows.push([i.project,i.template,i.location,i.description,i.responsible,i.dueDate,i.status]);
+    });
+    downloadCSV('整改清单.csv', rows);
+  });
+
+  // ----------------- 导出 PDF（专业版表格） -----------------
+  document.getElementById('exportPDF').addEventListener('click', async () => {
+    if(issues.length === 0){ alert('没有问题可导出'); return; }
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF('p', 'mm', 'a4');
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const margin = 10;
+    const lineHeight = 7;
+    const cellPadding = 2;
+    const colWidths = [25, 20, 30, 50, 25, 25, 20];
+    let y = margin;
+
+    doc.setFontSize(12);
+    doc.setFont('helvetica','bold');
+    const headers = ['项目','模板','位置','描述','责任方','完成时间','状态'];
+    let x = margin;
+    headers.forEach((h,i)=>{
+      doc.rect(x, y, colWidths[i], lineHeight);
+      doc.text(h, x+cellPadding, y+lineHeight-2);
+      x += colWidths[i];
+    });
+    y += lineHeight;
+    doc.setFont('helvetica','normal');
+
+    for(let issue of issues){
+      x = margin;
+      const cells = [issue.project, issue.template, issue.location, issue.description, issue.responsible, issue.dueDate, issue.status];
+      if(y + lineHeight > 280) { doc.addPage(); y = margin; }
+
+      cells.forEach((text,i)=>{
+        doc.rect(x, y, colWidths[i], lineHeight);
+        const splitText = doc.splitTextToSize(text, colWidths[i]-2*cellPadding);
+        doc.text(splitText, x+cellPadding, y+lineHeight-2);
+        x += colWidths[i];
+      });
+      y += lineHeight;
+
+      if(issue.images.length){
+        const imgHeight = 40;
+        let imgX = margin;
+        let imgY = y;
+        for(let imgSrc of issue.images){
+          if(imgX + 40 > pageWidth - margin){ imgX = margin; imgY += imgHeight + 2; if(imgY + imgHeight > 280){ doc.addPage(); imgY = margin; } }
+          try{
+            const img = await loadImage(imgSrc);
+            doc.addImage(img, 'JPEG', imgX, imgY, 40, imgHeight);
+          }catch(err){ console.log(err); }
+          imgX += 42;
+        }
+        y = imgY + imgHeight + 2;
+      }
+    }
+
+    doc.save('整改清单_专业版.pdf');
+  });
+
+  function loadImage(src){
+    return new Promise((resolve,reject)=>{
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = ()=>resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+  }
+
+  // ----------------- 数据备份/恢复 -----------------
+  document.getElementById('backupData').addEventListener('click', ()=>{
+    const data = {projects, issues};
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'backup.json';
+    link.click();
+  });
+
+  document.getElementById('restoreFile').addEventListener('change', e=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = ()=>{
+      try{
+        const data = JSON.parse(reader.result);
+        if(data.projects) projects = data.projects;
+        if(data.issues) issues = data.issues;
+        saveProjects(); saveIssues();
+        renderProjects(); renderIssues();
+        alert('恢复成功！');
+      }catch(err){
+        alert('文件格式错误');
+      }
+    }
+    reader.readAsText(file);
+  });
+
+</script>
+
+</body>
+</html>
